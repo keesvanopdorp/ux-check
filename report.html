@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UX check</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<body><p>The findings could not be loaded. Open the report from the overview: type /ux-check open in Claude Code.</p>
+<script src="sources.js"></script>
+<script src="data.js"></script>
+<script src="share.js"></script>
+<script src="shot.js"></script>
+<script>
+  // Fixed page: it shows the feature that is named in its address, see data.js. Text goes in as text, never as HTML.
+  // In a shared file window.shots holds the pictures, and there is no index to go back to.
+  // One with a whole project also has window.app, and lists its reports when none is chosen.
+  const r = window.report, shared = window.shots, app = window.app
+  const here = window.here, folder = here?.split('/').map(encodeURIComponent)
+  const picture = (file) => shared?.[file] ?? `../${folder.join('/')}/shots/${encodeURIComponent(file)}`
+  const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: cls ?? '' })
+  const fill = (node, ...content) => { node.append(...content); return node }
+  const line = (label, ...text) => fill(el('p'), el('strong', label + ' '), ...text)
+  const link = (text, href) => Object.assign(el('a', text), { href })
+  const list = (items) => fill(el('ul'), ...items.map((t) => fill(el('li'), t)))
+  const day = (date) => new Date(date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+  const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const statuses = { open: 'to decide', chosen: 'will be fixed', testing: 'to test', fixed: 'fixed', declined: 'left as it is' }
+  const finders = { walkthrough: 'by trying it out', 'fresh eyes': 'by an AI tester who saw it for the first time', both: 'by trying it out, and by an AI tester who saw it for the first time', user: 'by a user', tester: 'by the AI tester, who tried to break it or came across it' }
+
+  const shot = (label, s) => {
+    const f = el('figure')
+    f.style.width = (s.size[0] < 600 ? 300 : 900) + 'px'
+    return fill(f, el('figcaption', `${label}${s.caption ? `: ${s.caption}` : ''} (press to enlarge)`), framed(s, picture(s.file), `${label}: ${s.caption ?? s.file}`))
+  }
+  const source = (id) => {
+    const s = window.sources?.[id], li = el('li')
+    if (!s) return el('li', id)
+    li.append(link(s.name, s.link), `: ${s.says} `, el('span', s.strength, 'tag'), s.basis ?? '')
+    if (s.research) li.append(' ', link('The study', s.research))
+    return li
+  }
+  const runs = r?.runs ?? []
+  const toBoard = (text, hash) => link(text, `projects/${folder[0]}.html?show=${encodeURIComponent(here)}#${hash}`)
+  const command = (text) => fill(el('span'), el('code', `/ux-check ${text}`), ' ', Object.assign(el('button', 'Copy', 'copy'), { type: 'button' }))
+  // What the team wrote to each other; a shared file has none.
+  const chat = r?.chat ?? [], names = { lead: 'Lead', user: 'First-time user', tester: 'Tester', reader: 'Reader', builder: 'Builder', you: 'You' }
+  const bubble = (m) => {
+    const li = Object.assign(el('li', '', `from-${m.From}`), { id: `${m.run}-${m.nr}` }), tags = el('div', '', 'tags')
+    for (const [name, cls] of [['Ready', 'could'], ['Fixed', 'done'], ['Not fixed', 'should']]) if (m[name].length) tags.append(el('span', `${name === 'Ready' ? 'Ready to test' : name}: ${m[name].join(', ')}`, 'tag ' + cls))
+    const about = el('p', '', 'soft')
+    m.About.forEach((key, n) => { const f = r.findings.find((one) => one.key === key); about.append(n ? ', ' : 'About ', f ? link(key, '#f' + f.nr) : key) })
+    const first = chat.find((one) => one.run === m.run && one.nr === m.Answers)
+    return fill(li, fill(el('p', '', 'who'), el('strong', names[m.From]), ` to ${names[m.To]}`, el('span', new Date(m.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), 'soft')),
+      ...(first ? [fill(el('p', '', 'soft'), 'Answers ', link(`${names[first.From]}: ${first.text.slice(0, 60)}…`, `#${first.run}-${first.nr}`))] : []),
+      ...m.text.split('\n\n').map((part) => el('p', part.replaceAll('\n', ' '))), ...(tags.childNodes.length ? [tags] : []), ...(m.About.length ? [about] : []))
+  }
+  const isClosed = (f) => /^(fixed|declined)/.test(f.status)
+  const card = (f, unfold) => {
+    const d = Object.assign(el('details'), { id: 'f' + f.nr, open: unfold })
+    const tags = fill(el('div', '', 'tags'), el('span', f.priority, 'tag ' + f.priority?.toLowerCase()))
+    if (f.harm) tags.append(el('span', f.harm, 'tag must'))
+    tags.append(el('span', statuses[f.status] ?? f.status, 'tag' + (f.status === 'fixed' ? ' done' : '')), el('span', f.where, 'tag'))
+    const history = line('Found in:', link(f.foundIn, '#' + f.foundIn), ', ' + (finders[f.foundBy] ?? f.foundBy))
+    if (f.fixedIn) history.append('. Seen fixed in ', link(f.fixedIn, '#' + f.fixedIn))
+    const body = fill(el('div'), ...story(f))
+    const shots = el('div', '', 'shots')
+    for (const [label, some] of [['Before', f.before], ['After', f.after]]) for (const s of [some ?? []].flat()) {
+      if (typeof s === 'string') body.append(line(`${label}, in words:`, s), line('No picture:', (label === 'Before' && f.noPicture) || 'none was taken at the time.'))
+      else shots.append(shot(label, s))
+    }
+    body.append(shots, line('Proposed fix:', f.fix), history)
+    if (f.proposed !== f.priority) body.append(line('Priority:', `changed to ${f.priority}; Claude proposed ${f.proposed}.`))
+    if (f.reason) body.append(line('Reason for the decision:', f.reason))
+    if (f.status !== 'fixed' && !shared) body.append(line('What to do with it:', toBoard('decide on the board', `card-${here}/${f.nr}`)))
+    const said = chat.filter((m) => m.About.includes(f.key))
+    if (said.length) body.append(line('Team chat:', link(`${count(said.length, 'message')} about this`, `#${said[0].run}-${said[0].nr}`)))
+    if (f.note) body.append(line('Note:', f.note))
+    if (f.sources?.length) body.append(line('What research says:'), fill(el('ul'), ...f.sources.map(source)))
+    return fill(d, fill(el('summary'), el('h3', `${f.key ?? f.nr}. ${f.problem}`), tags), body)
+  }
+  const runCard = (run) => {
+    const a = fill(Object.assign(el('article'), { id: run.id }), el('h3', `${run.id}. ${run.kind === 'check' ? 'Checked' : 'Looked again after fixing'}`),
+      el('p', `${day(run.date)}, version ${run.version}`, 'soft'), el('p', run.what))
+    for (const [label, field] of [['Found:', 'foundIn'], ['Seen fixed:', 'fixedIn']]) {
+      const items = r.findings.filter((f) => f[field] === run.id)
+      if (items.length) a.append(line(label, String(items.length)), list(items.map((f) => link(`${f.key ?? f.nr}. ${f.problem}`, '#f' + f.nr))))
+    }
+    return a
+  }
+  const rank = (f) => ['Must', 'Should', 'Could'].indexOf(f.priority)
+  const bullets = (title, items) => items?.length ? [el('h2', title), list(items)] : []
+  const view = (id, ...content) => fill(Object.assign(el('section', '', 'view'), { id }), ...content)
+  const legend = () => fill(el('p', '', 'soft'), el('strong', 'Must'), ': people get stuck or lose something. ', el('strong', 'Should'), ': it works, but costs effort. ', el('strong', 'Could'), ': polish.')
+  if (r) {
+    const all = [...r.findings].sort((a, b) => rank(a) - rank(b) || (a.order ?? Infinity) - (b.order ?? Infinity) || a.nr - b.nr || 0)
+    const open = all.filter((f) => !isClosed(f)), closed = all.filter(isClosed)
+    const start = () => fill(el('p', '', 'ask'), ...(r.risk ? [el('strong', 'Risk: '), r.risk, el('br')] : []), 'Not checked yet. To start, type in Claude Code: ', command(r.feature))
+    const views = fill(el('nav', '', 'views'), link('Findings', '#findings'), link(`History (${runs.length})`, '#runs'), link('What was checked', '#checked'))
+    if (chat.length) views.insertBefore(link(`Team chat (${chat.length})`, '#chat'), views.lastChild)
+    // The part of the index they came from, so that they get back to the same place.
+    const from = new URLSearchParams(location.search).get('from') ?? 'features'
+    const back = () => link('← ' + ({ board: 'Board', runs: 'History' }[from] ?? 'All features'), `projects/${folder[0]}.html#${encodeURIComponent(from)}`)
+    const bar = fill(el('header', '', 'bar'), ...(shared ? (app ? [link('← All features', '?')] : []) : [back()]), el('span', `${r.project}: ${r.feature}`))
+    const findings = []
+    if (open.length) {
+      const some = open.slice(0, 2).map((f) => f.key ?? f.nr)
+      findings.push(shared ? el('p', `Say which numbers should be fixed, for example ${some.join(' and ')}, and which should not. Do you build this app, with Claude Code and the skill ux-check? Then type there: /ux-check import, with the name of this file.`, 'ask')
+        : fill(el('p', '', 'ask'), 'Decide on the ', toBoard('board', 'board'), ' what will be fixed, or type it in Claude Code, for example: ', command(`fix ${r.feature} ${some.join(' ')}`)))
+    }
+    if (all.length) {
+      const sum = el('p')
+      for (const [status, words] of Object.entries(statuses)) {
+        const n = all.filter((f) => f.status === status).length
+        if (n) sum.append(sum.childNodes.length ? ', ' : '', isClosed({ status }) ? link(`${n} ${words}`, '#done') : `${n} ${words}`)
+      }
+      findings.push(sum, legend())
+    }
+    for (const [status, title] of [['open', 'To decide'], ['chosen', 'Will be fixed'], ['testing', 'Built, to test']]) {
+      const some = open.filter((f) => f.status === status)
+      if (some.length) findings.push(el('h2', title), ...some.map((f) => card(f, open.length <= 5 || f === open[0])))
+    }
+    if (!open.length) findings.push(el('p', all.length ? 'Nothing left to decide or fix.' : runs.length ? 'No findings.' : 'Findings appear here after the first check.', 'soft'))
+    if (closed.length) findings.push(Object.assign(el('h2', 'Fixed or left as it is'), { id: 'done' }), ...closed.map((f) => card(f, false)))
+    document.title = 'UX check: ' + r.feature
+    document.body.replaceChildren(bar, el('h1', r.feature), runs.length ? el('p', r.verdict, 'lead') : start(), views,
+      view('findings', ...findings),
+      view('runs', ...(runs.length ? [el('p', 'Every check has a number: R1 is the first one.', 'soft'), ...[...runs].reverse().map(runCard)] : [el('p', 'No checks yet.', 'soft')])),
+      ...(chat.length ? [view('chat', el('p', 'What the AI agents wrote to each other while they worked. You see it here as they wrote it.', 'soft'),
+        ...Object.entries(Object.groupBy(chat, (m) => m.run)).reverse().flatMap(([run, some]) => [el('h2', run), fill(el('ol', '', 'chat'), ...some.map(bubble))]))] : []),
+      view('checked', line('App:', r.project), line('For:', r.users), ...(r.risk ? [line('Risk:', r.risk)] : []), ...bullets('What was looked at', r.scope), ...bullets('Good, keep it', r.keep),
+        ...bullets('Not checked', r.notChecked), ...bullets('Try with a real user', r.realUser), ...bullets('Every button and choice', r.controls)))
+    const canShare = !shared && location.protocol === 'http:'
+    if (canShare && runs.length) bar.append(shareButton(here))
+    // The program behind these pages stops when no page is open; this one still is.
+    if (canShare) setInterval(() => fetch('/version').catch(() => {}), 60_000)
+  } else if (app) {
+    const lines = Object.entries(app.reports).map(([id, { report }]) => {
+      const open = report.findings.filter((f) => !isClosed(f)), tags = el('div', '', 'tags')
+      for (const priority of ['Must', 'Should', 'Could']) {
+        const n = open.filter((f) => f.priority === priority).length
+        if (n) tags.append(el('span', `${n} ${priority}`, 'tag ' + priority.toLowerCase()))
+      }
+      if (!open.length) tags.append(el('span', 'Nothing left to do', 'tag done'))
+      return { open, node: fill(el('li'), fill(el('div'), fill(el('h3'), link(report.feature, '?' + encodeURIComponent(id))), el('p', report.verdict, 'soft')), tags, el('span', day(report.runs.at(-1).date), 'soft when')) }
+    }).sort((a, b) => Math.min(...a.open.map(rank), 3) - Math.min(...b.open.map(rank), 3) || b.open.length - a.open.length)
+    document.title = 'UX checks: ' + app.name
+    document.body.replaceChildren(el('h1', app.name), el('p', `UX check of ${count(lines.length, 'feature')}. Choose one to see what was found.`, 'lead soft'), legend(), fill(el('ul', '', 'lines shared'), ...lines.map((l) => l.node)))
+  }
+</script>
+<script src="views.js"></script>
+<script src="search.js"></script>
+</html>
